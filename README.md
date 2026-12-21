@@ -1,5 +1,7 @@
 # 小米 BE6500 RN02 · 跨卷版 R1
 
+**[原厂 1.0.64 如何开启 SSH（作者原文）](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/tag/rn02-r1)**　见发布页开头。
+
 **[下载固件](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-firmware.zip)　[下载可选插件包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-optional.zip)　[校验文件](pool-r1/SHA256SUMS.txt)**
 
 仅限 **RN02 · 128 MiB NAND · 原厂 U-Boot · 槽 0**。中文 LuCI，双频 Wi-Fi，1–3 口 LAN，4 口 WAN。插件、配置共用可写区，样机冷启动后约有 65.35 MiB 可用。
