@@ -1,0 +1,173 @@
+#!/bin/sh /etc/rc.common
+# RN02 split ROM v3. Reuse cfg for web files without resizing any UBI volumes.
+START=09
+EXTRA_COMMANDS="check"
+RNP=/mnt/rn02-plugins
+RNW=/mnt/rn02-web
+RNS=/overlay
+RNT=/overlay/.rn02-plugin-reset
+
+rn02_note() {
+    echo "$*" > /tmp/rn02-plugins.status
+    logger -t rn02-plugins "$*"
+}
+
+rn02_board() {
+    [ "$(cat /tmp/sysinfo/board_name)" = xiaomi,be6500 ] &&
+    [ "$(cat /sys/class/mtd/mtd20/name)" = rootfs_1 ] &&
+    [ "$(cat /sys/class/mtd/mtd20/offset)" = 61079552 ] &&
+    [ "$(cat /sys/class/mtd/mtd20/size)" = 44040192 ] &&
+    [ "$(cat /sys/class/ubi/ubi0/mtd_num)" = 19 ] &&
+    [ "$(cat /sys/class/ubi/ubi1/mtd_num)" = 23 ] &&
+    [ "$(cat /sys/class/ubi/ubi1_0/name)" = rn02_rom ] &&
+    [ "$(cat /sys/class/mtd/mtd23/name)" = overlay ] &&
+    [ "$(cat /sys/class/mtd/mtd23/offset)" = 106168320 ] &&
+    [ "$(cat /sys/class/mtd/mtd23/size)" = 28049408 ] &&
+    [ "$(cat /sys/class/ubi/ubi0_2/name)" = rootfs_data ] &&
+    grep -q '^/dev/ubi0_2 /overlay ubifs rw,' /proc/mounts &&
+    grep -q '^overlayfs:/overlay / overlay rw,' /proc/mounts
+}
+
+rn02_volume() {
+    [ "$(cat /sys/class/ubi/ubi1/ro_mode)" = 0 ] &&
+    [ "$(cat /sys/class/ubi/ubi1_1/name)" = cfg ] &&
+    [ "$(cat /sys/class/ubi/ubi1_1/data_bytes)" = 7872512 ] &&
+    [ "$(cat /sys/class/ubi/ubi1_1/type)" = dynamic ] &&
+    [ "$(cat /sys/class/ubi/ubi1_1/corrupted)" = 0 ] &&
+    [ "$(cat /sys/class/ubi/ubi1_1/upd_marker)" = 0 ] &&
+    [ "$(cat /sys/class/ubi/ubi2/mtd_num)" = 20 ] &&
+    [ "$(cat /sys/class/ubi/ubi2/ro_mode)" = 0 ] &&
+    [ "$(cat /sys/class/ubi/ubi2_0/name)" = rn02_plugins ] &&
+    [ "$(cat /sys/class/ubi/ubi2_0/corrupted)" = 0 ] &&
+    [ "$(cat /sys/class/ubi/ubi2_0/upd_marker)" = 0 ]
+}
+
+rn02_backing() {
+    grep -q "^/dev/ubi1_1 $RNW ubifs rw," /proc/mounts &&
+    [ ! -L "$RNW" ] && [ ! -L "$RNW/.rn02-web-volume" ] &&
+    [ "$(cat "$RNW/.rn02-web-volume")" = 'xiaomi,be6500 overlay 106168320 cfg rn02-web v1' ] &&
+    grep -q "^/dev/ubi2_0 $RNP ubifs rw," /proc/mounts &&
+    [ ! -L "$RNP" ] && [ ! -L "$RNP/.rn02-volume" ] &&
+    [ "$(cat "$RNP/.rn02-volume")" = 'xiaomi,be6500 rootfs_1 61079552 rn02_plugins v1' ]
+}
+
+rn02_ready() {
+    rn02_backing &&
+    grep -q "^rn02-usr /usr overlay rw,.*upperdir=$RNP/usr," /proc/mounts &&
+    grep -q "^rn02-www /www overlay rw,.*upperdir=$RNW/www," /proc/mounts
+}
+
+# fstools removes .fs_state along with the upper layer on first boot.
+# S95done sets it to 2. A missing marker alone never authorizes cleanup.
+rn02_pristine() {
+    [ ! -e "$RNS/upper/lib/apk/db/installed" ] &&
+    [ ! -e "$RNS/upper/etc/apk/world" ] &&
+    cmp -s /lib/apk/db/installed /rom/lib/apk/db/installed &&
+    cmp -s /etc/apk/world /rom/etc/apk/world
+}
+
+rn02_intent() {
+    local state
+    [ ! -L "$RNT" ] || return 1
+    if [ -e "$RNT" ]; then
+        [ -f "$RNT" ] && [ "$(cat "$RNT")" = rn02-reset-v1 ] &&
+            rn02_pristine
+        return
+    fi
+    state="$(readlink "$RNS/.fs_state" 2>/dev/null || true)"
+    case "$state" in
+        2) return 0 ;;
+        1) ;;
+        '') [ ! -e "$RNS/.fs_state" ] && [ ! -L "$RNS/.fs_state" ] || return 1 ;;
+        *) return 1 ;;
+    esac
+    [ "$1" = boot ] && [ ! -e "$RNS/sysupgrade.tgz" ] &&
+        [ -f /etc/uci-defaults/50_luci-mod-admin-full ] &&
+        [ -f /etc/uci-defaults/luci-i18n-package-manager-zh-cn ] &&
+        rn02_pristine || return 1
+    (umask 077; set -C; echo rn02-reset-v1 > "$RNT") || return 1
+    sync
+}
+
+# Only managed, unmounted directories may be reset. Retry after a
+# power loss before exposing either upper layer to the new package database.
+rn02_reset_dirs() {
+    local part
+    [ -e "$RNT" ] || return 0
+    [ "$RNP" = /mnt/rn02-plugins ] && [ "$RNW" = /mnt/rn02-web ] && [ "$RNS" = /overlay ] &&
+        rn02_board && rn02_volume && rn02_backing && rn02_pristine &&
+        [ "$(cat "$RNT")" = rn02-reset-v1 ] || return 1
+    if grep -Eq " /(usr|www) |( |upperdir=|workdir=)($RNP|$RNW)/" /proc/mounts; then return 1; fi
+    for part in "$RNP/usr" "$RNP/work-usr" "$RNP/www" "$RNP/work-www" "$RNW/www" "$RNW/work-www"; do
+        [ ! -L "$part" ] || return 1
+        [ ! -e "$part" ] || [ -d "$part" ] || return 1
+    done
+    for part in "$RNP/usr" "$RNP/work-usr" "$RNP/www" "$RNP/work-www" "$RNW/www" "$RNW/work-www"; do
+        rm -rf "$part" && mkdir "$part" || return 1
+    done
+    chmod 700 "$RNP/work-usr" "$RNP/work-www" "$RNW/work-www" || return 1
+    chmod 755 "$RNP/usr" "$RNP/www" "$RNW/www" || return 1
+    sync
+    rm -f "$RNT" || return 1
+    sync
+}
+
+rn02_setup() {
+    rn02_board || return 1
+    rn02_intent "$1" || return 1
+    if [ ! -e /sys/class/ubi/ubi2 ]; then
+        timeout 12 /usr/sbin/ubiattach -m 20 -d 2 >/dev/null || return 1
+    fi
+    rn02_volume || return 1
+    rn02_ready && return 0
+    if grep -Eq ' /(usr|www) ' /proc/mounts; then return 1; fi
+    if ! grep -q " $RNP " /proc/mounts; then
+        [ ! -L "$RNP" ] && mkdir -p "$RNP" || return 1
+        mount -t ubifs -o noatime /dev/ubi2_0 "$RNP" || return 1
+    fi
+    if ! grep -q " $RNW " /proc/mounts; then
+        [ ! -L "$RNW" ] && mkdir -p "$RNW" || return 1
+        mount -t ubifs -o noatime /dev/ubi1_1 "$RNW" || return 1
+    fi
+    rn02_backing || return 1
+    rn02_reset_dirs || return 1
+    local part
+    for part in "$RNP/usr" "$RNP/work-usr" "$RNW/www" "$RNW/work-www"; do
+        [ -d "$part" ] && [ ! -L "$part" ] || return 1
+    done
+    # Preserve the existing merged tree as the lower layer. The main root, /etc,
+    # the APK database and the boot path are independent of the new upper layers.
+    mount -t overlay rn02-usr -o "noatime,lowerdir=/usr,upperdir=$RNP/usr,workdir=$RNP/work-usr,index=off,xino=off" /usr || return 1
+    if ! mount -t overlay rn02-www -o "noatime,lowerdir=/www,upperdir=$RNW/www,workdir=$RNW/work-www,index=off,xino=off" /www; then
+        umount /usr
+        return 1
+    fi
+    if ! rn02_ready || [ ! -x /usr/bin/apk ] || [ ! -x /usr/sbin/uhttpd ] || [ ! -x /www/cgi-bin/luci ]; then
+        umount /www
+        umount /usr
+        return 1
+    fi
+    return 0
+}
+
+check() {
+    rn02_board && rn02_volume && rn02_ready || return 1
+    df -k /overlay "$RNP" "$RNW" /usr /www
+}
+
+rn02_start() {
+    if rn02_setup "$1"; then
+        rn02_note "mtd20 ready for /usr, mtd23 cfg ready for /www"
+    else
+        rn02_note "Plugin storage unavailable. Check mount status before installing packages."
+        return 1
+    fi
+}
+
+start() { rn02_start start; }
+boot() { rn02_start boot || return 0; }
+
+# Do not unmount programs underneath running processes. The standard OpenWrt
+# shutdown handler syncs and unmounts filesystems during a normal reboot.
+stop() { :; }
+restart() { start; }

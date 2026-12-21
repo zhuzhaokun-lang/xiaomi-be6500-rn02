@@ -1,0 +1,36 @@
+#!/bin/sh /etc/rc.common
+# Xiaomi RN02 stock U-Boot counts each attempt before handing off to Linux.
+# Only acknowledge a normal boot of an already accepted slot 0.
+START=99
+
+boot() {
+    [ "$(cat /tmp/sysinfo/board_name)" = xiaomi,be6500 ] || return 0
+    [ "$(cat /sys/class/ubi/ubi0/mtd_num)" = 19 ] || return 0
+    [ "$(cat /sys/class/ubi/ubi1/mtd_num)" = 23 ] || return 0
+    [ "$(cat /sys/class/ubi/ubi1_0/name)" = rn02_rom ] || return 0
+    [ "$(cat /sys/class/ubi/ubi0_2/name)" = rootfs_data ] || return 0
+    [ -b /dev/ubiblock1_0 ] || return 0
+    grep -q " $(cat /sys/class/block/ubiblock1_0/dev) / /rom ro," /proc/self/mountinfo || return 0
+    grep -q '^/dev/ubi0_2 /overlay ubifs rw,' /proc/mounts || return 0
+    grep -q '^overlayfs:/overlay / overlay rw,' /proc/mounts || return 0
+    [ "$(cat /sys/class/mtd/mtd13/name)" = '0:appsblenv' ] || return 0
+    [ "$(cat /sys/class/mtd/mtd13/offset)" = 11534336 ] || return 0
+    [ "$(xargs < /etc/fw_env.config)" = '/dev/mtd13 0x0 0x10000 0x20000' ] || return 0
+    [ "$(fw_printenv -n bootcmd)" = bootmiwifi ] || return 0
+    ubus call system board >/dev/null 2>&1 || return 0
+    pidof netifd >/dev/null || return 0
+    [ "$(fw_printenv -n flag_boot_rootfs)" = 0 ] || return 0
+    [ "$(fw_printenv -n flag_last_success)" = 0 ] || return 0
+    [ "$(fw_printenv -n flag_ota_reboot)" = 0 ] || return 0
+    [ "$(fw_printenv -n flag_boot_success)" = 1 ] || return 0
+    case "$(fw_printenv -n flag_try_sys1_failed)" in
+        [1-6]) ;;
+        *) return 0 ;;
+    esac
+    if fw_setenv flag_try_sys1_failed 0 && [ "$(fw_printenv -n flag_try_sys1_failed)" = 0 ]; then
+        logger -t rn02-boot-ok "Confirmed slot 0 startup"
+    else
+        logger -t rn02-boot-ok "Could not clear slot 0 boot counter"
+        return 1
+    fi
+}
