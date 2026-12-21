@@ -1,6 +1,6 @@
 # 构建资料
 
-[发布页](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/tag/rn02-v3) 提供固件包和 `rn02-v3-source.tar.gz`。后者含 [ImmortalWrt 8cfdd7f](https://github.com/VIKINGYFY/immortalwrt/tree/8cfdd7fbf9c7d707152f40da328853c713bd357c)、[固定版本的 feeds](build/feed-revisions.txt) 和主要依赖的源代码归档。配套的设备树补丁、内核驱动源码、LuCI 文件及构建配置在本仓库的 [build](build/) 目录。下载缓存非完整离线镜像。
+[发布页](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/tag/rn02-r1) 提供固件包和 `rn02-source.tar.gz`。后者含 [ImmortalWrt 8cfdd7f](https://github.com/VIKINGYFY/immortalwrt/tree/8cfdd7fbf9c7d707152f40da328853c713bd357c)、[固定版本的 feeds](build/feed-revisions.txt) 和主要依赖的源代码归档。配套的设备树补丁、内核驱动源码、LuCI 文件及构建配置在本仓库的 [build](build/) 目录。下载缓存非完整离线镜像。
 
 在 Ubuntu 上将源码归档解压至本仓库旁的空目录。下面的 `B` 指向本仓库的 build 目录，工作目录为解压后的 `src`。使用独立的普通用户和新的本地签名密钥。
 

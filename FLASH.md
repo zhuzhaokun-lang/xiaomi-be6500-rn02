@@ -1,10 +1,10 @@
-# RN02 刷机方法
+# 第 1 步 · 原厂首刷（过渡安装）
 
 **仅限机身标明 RN02、原厂 1.0.64、原厂 U-Boot 已稳定使用槽 0 的设备。** 样机分阶段完成安装。下方整套直刷流程只做了离线校验，按实验方案处理。非零坏块、其他 NAND、其他槽位或其他引导程序请停在备份前。刷写会清空设置，最后一步会删除备用系统。不能通过 Reset 恢复小米系统。
 
 ## 1 · 电脑准备
 
-- 下载并解压 [固件 ZIP](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/tag/rn02-v3)。在解压目录用 Linux 电脑执行 `node verify.cjs`（Node.js 24）或 `(cd images && sha256sum -c SHA256SUMS)`。全部通过才继续。
+- 解压 [R1 固件包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-firmware.zip)，进入 `01-first` 目录。下文所有电脑端操作都从这里开始。用 Linux 电脑执行 `node verify.cjs`（Node.js 24）或 `(cd images && sha256sum -c SHA256SUMS)`。全部通过才继续。
 - 电脑有线口设为 `192.168.31.100/24`，网线直连路由器第 2 口。拔掉 WAN。电脑 TFTP 根目录只放 `images/rn02-tx-ram.itb` 的副本，命名为 `initramfs.itb`。
 - 断电接 TTL。先确认主板逻辑电平，匹配后接 GND、TX ↔ RX、RX ↔ TX，**不接 VCC，不直接用 3.3 V 或 5 V 发送**。串口为 115200、8N1、无流控。[UART 接线与电平说明](https://ubuntu.com/hardware/docs/boards/how-to/special_hardware/uart-console/)
 
@@ -95,6 +95,8 @@ ssh "$R" 'sh /tmp/rn02/stage.sh erase-backup-slot-20'
 ```
 
 出现 `OK erase-backup-slot-20` 后执行 `ssh "$R" 'sync && reboot'`。正常启动后执行 `ssh "$R" 'sh -s -- full' < verify-boot.sh`，出现 `RN02 plugin mounts OK` 后即可使用 **系统 → 软件包**。不再需要连接 TTL。
+
+确认出现 `RN02 plugin mounts OK` 且系统能正常启动后，继续[第 2 步 · 升级到 R1](POOL.md)。不要重复第 1 步。
 
 <details>
 <summary>分区与停机条件</summary>

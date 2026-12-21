@@ -1,18 +1,15 @@
-# 小米 BE6500 RN02 跨卷版 R1
+# 第 2 步 · 升级到跨卷版 R1
 
 仅限 **RN02、128 MiB NAND、原厂 U-Boot、槽 0**。三卷共用，样机冷启动后可用约 **65.35 MiB**。
 
 **会清空设置和已装插件。** 先另存重要文件。不要在小米后台或 LuCI 上传 ZIP、BIN，不要强刷。写入时保持供电，失败后可能需要 TTL 救援。
 
-## 第一次刷机 · 小米原厂 1.0.64
-
-1. 准备网线和匹配主板电平的 TTL。下载 [v3 首刷包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-v3/rn02-v3-firmware.zip)，按 [v3 首刷步骤](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/blob/rn02-v3/FLASH.md) 完成 RAM 启动、备份、安装和插件区初始化。最后一步会清除小米备用系统。
-2. 看到 `RN02 plugin mounts OK` 并正常启动 v3 后，再按下方升级。**只有原厂 SSH 还不能直接刷跨卷版。**
+原厂系统先按[第 1 步](FLASH.md)安装并初始化插件区。看到 `RN02 plugin mounts OK` 并正常启动后才能继续。只有原厂 SSH 还不能直接刷 R1。已装跨卷版 R1 请跳过本页。
 
 ## 已装本仓库完整 v3 · 网线 SSH 免 TTL
 
 1. 拔掉 WAN。Linux 电脑用网线直连 LAN，地址设为 `192.168.31.100/24`。确认可以通过 `ssh root@192.168.31.1` 登录后退出。不要通过 Wi-Fi 升级。
-2. 下载并解压 [rn02-pool-r1.zip](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-pool-r1/rn02-pool-r1.zip)，在有 `upgrade.sh` 的目录打开终端。需要 OpenSSH 9 或更新版本。
+2. 解压 [R1 固件包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-firmware.zip)，进入 `02-r1` 目录，在有 `upgrade.sh` 的目录打开终端。需要 OpenSSH 9 或更新版本。
 
 ```sh
 sh upgrade.sh
