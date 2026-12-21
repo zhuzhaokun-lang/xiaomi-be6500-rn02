@@ -1,18 +1,20 @@
-# 第 1 步 · 原厂首刷（过渡安装）
+先使用GitHub 开源项目 kortin99/miwifi-ssh-unlock 专门针对 RN02 1.0.64 适配了该漏洞：打开SSH, 再拆机TTL打断UBOOT,刷入固件,  以下全部由AI处理完成, 使用原厂UBOOT及1.0.64硬件驱动,  如有人能利用kexec或其他改成不拆机就方便很多,   机器TTL测量出来电压了1.8V  我用的3.3V没烧坏, 提前买个1.8V          分布目的让更加中国人有信息自由,
 
-**[原厂 1.0.64 如何开启 SSH（作者原文）](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/tag/rn02-r1)**
+# 第 1 步 · 原厂首刷
 
-原文在发布页开头。本文第 3 步的 SSH 连接到第 2 步启动的内存系统。仅开启原厂 SSH 仍不能直接刷入 R1。
+**仅限 RN02、原厂 1.0.64、128 MiB NAND、原厂 U-Boot 且稳定从槽 0 启动。** 有坏块、条件不符或已扩容，请停止。
 
-**仅限机身标明 RN02、原厂 1.0.64、原厂 U-Boot 已稳定使用槽 0 的设备。** 样机分阶段完成安装。下方整套直刷流程只做了离线校验，按实验方案处理。非零坏块、其他 NAND、其他槽位或其他引导程序请停在备份前。刷写会清空设置，最后一步会删除备用系统。不能通过 Reset 恢复小米系统。
+> **原厂 SSH 不能直接刷 R1。** 首刷仍需 TTL 和网线。样机分阶段安装，完整流程仅做过离线校验。
+>
+> 首刷清空设置并删除原厂备用系统，Reset 无法恢复小米系统。先准备救援方案。任何一步报错都要停下，保持供电和串口连接。
 
-## 1 · 电脑准备
+## 1 · 准备电脑和串口
 
-- 解压 [R1 固件包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-firmware.zip)，进入 `01-first` 目录。下文所有电脑端操作都从这里开始。用 Linux 电脑执行 `node verify.cjs`（Node.js 24）或 `(cd images && sha256sum -c SHA256SUMS)`。全部通过才继续。
-- 电脑有线口设为 `192.168.31.100/24`，网线直连路由器第 2 口。拔掉 WAN。电脑 TFTP 根目录只放 `images/rn02-tx-ram.itb` 的副本，命名为 `initramfs.itb`。
-- 断电接 TTL。先确认主板逻辑电平，匹配后接 GND、TX ↔ RX、RX ↔ TX，**不接 VCC，不直接用 3.3 V 或 5 V 发送**。串口为 115200、8N1、无流控。[UART 接线与电平说明](https://ubuntu.com/hardware/docs/boards/how-to/special_hardware/uart-console/)
+- 断电接 TTL，先核实[主板电平](https://ubuntu.com/hardware/docs/boards/how-to/special_hardware/uart-console/)。此样机为 **1.8 V**，勿直接用 3.3 V 或 5 V 发送。只接 GND、TX ↔ RX、RX ↔ TX，**不接 VCC**。串口设为 115200、8N1、无流控。
+- 在 Linux 电脑解压 [R1 固件包](https://github.com/zhuzhaokun-lang/xiaomi-be6500-rn02/releases/download/rn02-r1/rn02-r1-firmware.zip)，进入 `01-first`。执行 `node verify.cjs`（Node.js 24）或 `(cd images && sha256sum -c SHA256SUMS)`，全部通过才继续。
+- 拔掉 WAN，网线直连第 2 口。电脑设为 `192.168.31.100/24`，TFTP 根目录只放 `images/rn02-tx-ram.itb` 的副本，改名为 `initramfs.itb`。
 
-## 2 · 先启动内存系统
+## 2 · 串口启动内存系统
 
 上电时按空格，看到 `IPQ5332#` 后逐行执行。
 
@@ -20,7 +22,7 @@
 printenv bootcmd flag_boot_rootfs flag_last_success flag_boot_success flag_ota_reboot autostart
 ```
 
-应为 `bootmiwifi` 和 `0 0 1 0`，autostart 未设置或关闭。若不同，停止。以下变量只在内存中设置，不执行 saveenv。原厂引导自身可能更新启动计数。
+应为 `bootmiwifi` 和 `0 0 1 0`，`autostart` 未设置或关闭。否则停止。不要执行 `saveenv`，原厂引导可能自动更新启动计数。
 
 ```text
 setenv ipaddr 192.168.31.1
@@ -37,11 +39,11 @@ setenv bootargs 'console=ttyMSM0,115200n8'
 bootm 0x55000000
 ```
 
-进入 Linux 后按回车。仅试用可停在这里，断电即退出 RAM。不要把 RAM 镜像写进闪存。继续安装前在串口运行 `passwd`，给本次 RAM 系统设置临时密码。每次进入不同系统时通过串口核实 SSH 主机指纹。只在可信的隔离环境操作。
+进入 Linux 后按回车。仅试用可在此断电退出，**不要把 RAM 镜像写进闪存**。要继续安装，请在串口运行 `passwd` 设置临时密码。下节 SSH 连接的是这个内存系统。换系统时，先在串口核实 SSH 主机指纹。
 
-## 3 · 备份并写入系统
+## 3 · 电脑备份和写入
 
-以下命令在**电脑的解压目录**逐段执行。看到报错立即停下，保持供电和串口连接。备份含设备私密数据，留在本地。先确认有适用于自己机器的恢复方案，备份文件不能直接当刷机包用。
+在隔离网络中，从电脑的 `01-first` 目录逐段执行。确保磁盘空间足够。备份含私密数据，只留在本地，不能当刷机包使用。
 
 ```sh
 R=root@192.168.31.1
@@ -50,13 +52,13 @@ scp -O check.sh stage.sh "$R":/tmp/rn02/
 ssh "$R" 'sh /tmp/rn02/check.sh'
 ```
 
-看到 `RN02 RAM layout OK` 再备份。电脑需有足够空间，备份期间不要重启。
+看到 `RN02 RAM layout OK` 再备份。期间不要重启。
 
 ```sh
 sh backup.sh ../rn02-backup
 ```
 
-看到 `Backup hashes verified` 再继续。将备份校验值和固件传到 RAM。只会上传摘要，不上传备份内容。
+看到 `Backup hashes verified` 再传校验值和固件。
 
 ```sh
 scp -O ../rn02-backup/mtd*.sha256 "$R":/tmp/rn02/backup/
@@ -76,18 +78,18 @@ ssh "$R" 'sh /tmp/rn02/stage.sh erase-23'
 ssh "$R" 'sh /tmp/rn02/stage.sh erase-19'
 ```
 
-出现 `OK erase-19` 后执行 `ssh "$R" 'sync && reboot'`，让倒计时自然结束。首次启动等初始化完成，打开 [LuCI](http://192.168.31.1/)，以 `root` 登录，密码留空，立即设置新密码并设置两路 Wi-Fi。暂时不要安装插件。
+出现 `OK erase-19` 后执行 `ssh "$R" 'sync && reboot'`，不要打断倒计时。初始化完成后用 `root` 登录 [LuCI](http://192.168.31.1/)，密码留空。立即设置管理和双频 Wi-Fi 密码，暂不装插件。
 
-## 4 · 确认开机，再启用插件区
+## 4 · 确认启动并初始化插件区
 
-成功启动后，在电脑执行以下命令。在串口核对新系统的 SSH 指纹。先确认后台、有线和无线工作正常，再断电重启一次，验证无按键可启动。
+先检查后台、有线和无线。断电重启，确认能自动启动。在串口核实新系统的 SSH 指纹后，在电脑执行以下命令。
 
 ```sh
 ssh "$R" 'sh -s' < verify-boot.sh > slot0-check.txt && tail -n 1 slot0-check.txt > slot0-ok
 cat slot0-ok
 ```
 
-只有最后一行显示 `RN02 slot 0 and ROM OK` 才继续。**下一步会永久清除 mtd20 的小米备用系统。** 再按第 2 步进入 RAM，设置临时密码。保留首次备份，再备份当前 mtd20。
+只有最后一行显示 `RN02 slot 0 and ROM OK` 才继续。**下一步会永久清除 mtd20 的小米备用系统。** 再按本页第 2 节进入 RAM，设置临时密码。保留首次备份，再备份当前 mtd20。
 
 ```sh
 ssh "$R" 'mkdir -p /tmp/rn02/backup'
@@ -98,9 +100,9 @@ scp -O ../rn02-before-plugins/mtd20.sha256 "$R":/tmp/rn02/backup/
 ssh "$R" 'sh /tmp/rn02/stage.sh erase-backup-slot-20'
 ```
 
-出现 `OK erase-backup-slot-20` 后执行 `ssh "$R" 'sync && reboot'`。正常启动后执行 `ssh "$R" 'sh -s -- full' < verify-boot.sh`，出现 `RN02 plugin mounts OK` 后即可使用 **系统 → 软件包**。不再需要连接 TTL。
+出现 `OK erase-backup-slot-20` 后执行 `ssh "$R" 'sync && reboot'`。正常启动后执行 `ssh "$R" 'sh -s -- full' < verify-boot.sh`。
 
-确认出现 `RN02 plugin mounts OK` 且系统能正常启动后，继续[第 2 步 · 升级到 R1](POOL.md)。不要重复第 1 步。
+看到 **`RN02 plugin mounts OK`** 后，继续[第 2 步 · 免 TTL 升级到 R1](POOL.md)。不要重复首刷。
 
 <details>
 <summary>分区与停机条件</summary>
@@ -115,6 +117,6 @@ ssh "$R" 'sh /tmp/rn02/stage.sh erase-backup-slot-20'
 
 已有扩容版不要重跑首次安装。普通 sysupgrade、强刷、原厂恢复和混用不同版本镜像都可能破坏布局。系统启动确认服务会在满足条件后清零原厂环境中的槽 0 尝试计数。不要手工写引导、环境或校准分区。
 
-校验、挂载或写入失败时不要继续下一阶段。保持 RAM 系统运行，留存串口错误和本机备份。若已失去系统但仍能进入原厂 U-Boot，可重做第 2 步进入救援环境，检查 `cat /proc/mtd` 与 `ubinfo -a`。不要反复开关电源尝试切槽。
+校验、挂载或写入失败时不要继续下一阶段。保持 RAM 系统运行，留存串口错误和本机备份。若已失去系统但仍能进入原厂 U-Boot，可重做本页第 2 节进入救援环境，检查 `cat /proc/mtd` 与 `ubinfo -a`。不要反复开关电源尝试切槽。
 
 </details>
