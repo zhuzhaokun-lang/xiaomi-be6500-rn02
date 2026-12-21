@@ -1,0 +1,336 @@
+--- a/fs/ubifs/ubifs.h
++++ b/fs/ubifs/ubifs.h
+@@ -1398,6 +1398,7 @@
+ 
+ 	struct ubifs_node_range ranges[UBIFS_NODE_TYPES_CNT];
+ 	struct ubi_volume_desc *ubi;
++	struct ubi_volume_desc *span_extra[2];
+ 	struct ubi_device_info di;
+ 	struct ubi_volume_info vi;
+ 
+@@ -2155,4 +2156,60 @@
+ 		ubifs_err(c, fmt, ##__VA_ARGS__);			\
+ } while (0)
+ 
++
++/* RN02 logical eraseblock mapping. LEB 0 of each member is its label. */
++static inline struct ubi_volume_desc *span_locate(const struct ubifs_info *c, int *n)
++{
++	if (!c->span_extra[0])
++		return c->ubi;
++	if (*n < 0 || *n >= 633)
++		return NULL;
++	if (*n < 261) {
++		*n += 1;
++		return c->ubi;
++	}
++	if (*n < 572) {
++		*n -= 260;
++		return c->span_extra[0];
++	}
++	*n -= 571;
++	return c->span_extra[1];
++}
++
++static inline int span_read(const struct ubifs_info *c, int n, void *buf, int off, int len)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_read(dev, n, buf, off, len) : -EINVAL;
++}
++
++static inline int span_leb_write(const struct ubifs_info *c, int n, const void *buf, int off, int len)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_leb_write(dev, n, buf, off, len) : -EINVAL;
++}
++
++static inline int span_leb_change(const struct ubifs_info *c, int n, const void *buf, int len)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_leb_change(dev, n, buf, len) : -EINVAL;
++}
++
++static inline int span_leb_unmap(const struct ubifs_info *c, int n)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_leb_unmap(dev, n) : -EINVAL;
++}
++
++static inline int span_leb_map(const struct ubifs_info *c, int n)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_leb_map(dev, n) : -EINVAL;
++}
++
++static inline int span_is_mapped(const struct ubifs_info *c, int n)
++{
++	struct ubi_volume_desc *dev = span_locate(c, &n);
++	return dev ? ubi_is_mapped(dev, n) : -EINVAL;
++}
++
+ #endif /* !__UBIFS_H__ */
+--- a/fs/ubifs/io.c
++++ b/fs/ubifs/io.c
+@@ -89,7 +89,7 @@
+ {
+ 	int err;
+ 
+-	err = ubi_read(c->ubi, lnum, buf, offs, len);
++	err = span_read(c, lnum, buf, offs, len);
+ 	/*
+ 	 * In case of %-EBADMSG print the error message only if the
+ 	 * @even_ebadmsg is true.
+@@ -111,7 +111,7 @@
+ 	if (c->ro_error)
+ 		return -EROFS;
+ 	if (!dbg_is_tst_rcvry(c))
+-		err = ubi_leb_write(c->ubi, lnum, buf, offs, len);
++		err = span_leb_write(c, lnum, buf, offs, len);
+ 	else
+ 		err = dbg_leb_write(c, lnum, buf, offs, len);
+ 	if (err) {
+@@ -131,7 +131,7 @@
+ 	if (c->ro_error)
+ 		return -EROFS;
+ 	if (!dbg_is_tst_rcvry(c))
+-		err = ubi_leb_change(c->ubi, lnum, buf, len);
++		err = span_leb_change(c, lnum, buf, len);
+ 	else
+ 		err = dbg_leb_change(c, lnum, buf, len);
+ 	if (err) {
+@@ -151,7 +151,7 @@
+ 	if (c->ro_error)
+ 		return -EROFS;
+ 	if (!dbg_is_tst_rcvry(c))
+-		err = ubi_leb_unmap(c->ubi, lnum);
++		err = span_leb_unmap(c, lnum);
+ 	else
+ 		err = dbg_leb_unmap(c, lnum);
+ 	if (err) {
+@@ -170,7 +170,7 @@
+ 	if (c->ro_error)
+ 		return -EROFS;
+ 	if (!dbg_is_tst_rcvry(c))
+-		err = ubi_leb_map(c->ubi, lnum);
++		err = span_leb_map(c, lnum);
+ 	else
+ 		err = dbg_leb_map(c, lnum);
+ 	if (err) {
+@@ -185,7 +185,7 @@
+ {
+ 	int err;
+ 
+-	err = ubi_is_mapped(c->ubi, lnum);
++	err = span_is_mapped(c, lnum);
+ 	if (err < 0) {
+ 		ubifs_err(c, "ubi_is_mapped failed for LEB %d, error %d",
+ 			  lnum, err);
+@@ -1131,7 +1131,7 @@
+ 
+ out:
+ 	ubifs_errc(c, "bad node at LEB %d:%d, LEB mapping status %d", lnum,
+-		   offs, ubi_is_mapped(c->ubi, lnum));
++		   offs, span_is_mapped(c, lnum));
+ 	if (!c->probing) {
+ 		ubifs_dump_node(c, buf, len);
+ 		dump_stack();
+--- a/fs/ubifs/debug.c
++++ b/fs/ubifs/debug.c
+@@ -2608,7 +2608,7 @@
+ 		ubifs_warn(c, "actually write %d bytes to LEB %d:%d (the buffer was corrupted)",
+ 			   len, lnum, offs);
+ 	}
+-	err = ubi_leb_write(c->ubi, lnum, buf, offs, len);
++	err = span_leb_write(c, lnum, buf, offs, len);
+ 	if (err)
+ 		return err;
+ 	if (failing)
+@@ -2625,7 +2625,7 @@
+ 		return -EROFS;
+ 	if (power_cut_emulated(c, lnum, 1))
+ 		return -EROFS;
+-	err = ubi_leb_change(c->ubi, lnum, buf, len);
++	err = span_leb_change(c, lnum, buf, len);
+ 	if (err)
+ 		return err;
+ 	if (power_cut_emulated(c, lnum, 1))
+@@ -2641,7 +2641,7 @@
+ 		return -EROFS;
+ 	if (power_cut_emulated(c, lnum, 0))
+ 		return -EROFS;
+-	err = ubi_leb_unmap(c->ubi, lnum);
++	err = span_leb_unmap(c, lnum);
+ 	if (err)
+ 		return err;
+ 	if (power_cut_emulated(c, lnum, 0))
+@@ -2657,7 +2657,7 @@
+ 		return -EROFS;
+ 	if (power_cut_emulated(c, lnum, 0))
+ 		return -EROFS;
+-	err = ubi_leb_map(c->ubi, lnum);
++	err = span_leb_map(c, lnum);
+ 	if (err)
+ 		return err;
+ 	if (power_cut_emulated(c, lnum, 0))
+--- a/fs/ubifs/super.c
++++ b/fs/ubifs/super.c
+@@ -25,6 +25,7 @@
+ #include <linux/math64.h>
+ #include <linux/writeback.h>
+ #include "ubifs.h"
++#include <linux/of.h>
+ 
+ static int ubifs_default_version_set(const char *val, const struct kernel_param *kp)
+ {
+@@ -460,6 +461,115 @@
+ 	return 0;
+ }
+ 
++/* RN02 pool v1. No physical MTD offsets or UBI volume tables change. */
++static void span_close(struct ubifs_info *c)
++{
++	int i;
++
++	for (i = 1; i >= 0; --i) {
++		if (c->span_extra[i])
++			ubi_close_volume(c->span_extra[i]);
++		c->span_extra[i] = NULL;
++	}
++}
++
++static int span_open(struct ubifs_info *c)
++{
++	static const int devs[] = {0, 2, 1};
++	static const int ids[] = {2, 0, 1};
++	static const int sizes[] = {262, 312, 62};
++	static const char * const labels[] = {"rootfs_data", "rn02_plugins", "cfg"};
++	struct ubi_volume_info v;
++	struct ubi_device_info di;
++	struct ubi_volume_desc *d;
++	char *buf, group[16], expected[64];
++	int i, ret, total = 0;
++
++#ifndef CONFIG_UML
++	const char *layout;
++	if (!of_machine_is_compatible("xiaomi,be6500"))
++		return 0;
++	if (of_property_read_string(of_root, "xiaomi,rn02-pool", &layout) ||
++	    strcmp(layout, "rn02pool_v1_262_312_062"))
++		return !strcmp(c->vi.name, labels[0]) ||
++		       !strcmp(c->vi.name, labels[1]) ||
++		       !strcmp(c->vi.name, labels[2]) ? -ENODEV : 0;
++#endif
++	if (strcmp(c->vi.name, labels[0]))
++		return !strcmp(c->vi.name, labels[1]) ||
++		       !strcmp(c->vi.name, labels[2]) ? -EINVAL : 0;
++	buf = kmalloc(2048, GFP_KERNEL);
++	if (!buf)
++		return -ENOMEM;
++	for (i = 0; i < 3; ++i) {
++		d = c->ubi;
++		if (i > 0) {
++			d = ubi_open_volume(devs[i], ids[i], UBI_READWRITE);
++			if (IS_ERR(d)) {
++				ret = PTR_ERR(d);
++				goto fail;
++			}
++			c->span_extra[i-1] = d;
++		}
++		ubi_get_volume_info(d, &v);
++		ret = ubi_get_device_info(v.ubi_num, &di);
++		if (ret)
++			goto fail;
++		ret = -EINVAL;
++		if (v.ubi_num != devs[i] || v.vol_id != ids[i] ||
++		    v.size != sizes[i] || strcmp(v.name, labels[i]) ||
++		    v.corrupted || v.upd_marker || v.alignment != 1 ||
++		    v.vol_type != UBI_DYNAMIC_VOLUME || di.ro_mode ||
++		    v.usable_leb_size != 126976 || di.min_io_size != 2048 ||
++		    di.leb_start != 4096 || di.max_write_size != c->di.max_write_size)
++			goto fail;
++		if (ubi_is_mapped(d, 0) != 1)
++			goto fail;
++		ret = ubi_read(d, 0, buf, 0, 2048);
++		if (ret)
++			goto fail;
++		ret = -EINVAL;
++		scnprintf(expected, sizeof(expected), "RN02/POOL/1/%c/%d/%d/%d/126976",
++			  'A' + i, devs[i], ids[i], sizes[i]);
++		if (memcmp(buf, expected, strlen(expected) + 1) ||
++		    memchr_inv(buf + strlen(expected) + 1, 0, 63 - strlen(expected)) ||
++		    !memchr_inv(buf + 64, 0, 16) ||
++		    (i && memcmp(group, buf + 64, 16)) ||
++		    memcmp(buf + 80, buf + 64, 16) ||
++		    memchr_inv(buf + 96, 0xff, 2048 - 96))
++			goto fail;
++		if (!i)
++			memcpy(group, buf + 64, 16);
++		total += sizes[i] - 1;
++	}
++	c->vi.size = total;
++	c->vi.used_ebs = total;
++	c->vi.used_bytes = (long long)total * c->vi.usable_leb_size;
++	pr_info("RN02_POOL_OPEN total=%d first=261 second=311 third=61\n", total);
++	kfree(buf);
++	return 0;
++fail:
++	pr_err("RN02_POOL_REJECT member=%d err=%d\n", i, ret);
++	span_close(c);
++	kfree(buf);
++	return ret;
++}
++
++static int span_sync(struct ubifs_info *c)
++{
++	int ret = ubi_sync(c->vi.ubi_num);
++	int i, err;
++
++	if (!c->span_extra[0])
++		return ret;
++	for (i = 0; i < 2; ++i) {
++		err = ubi_sync(i == 0 ? 2 : 1);
++		if (!ret)
++			ret = err;
++	}
++	return ret;
++}
++
+ static int ubifs_sync_fs(struct super_block *sb, int wait)
+ {
+ 	int i, err;
+@@ -494,7 +604,7 @@
+ 	if (err)
+ 		return err;
+ 
+-	return ubi_sync(c->vi.ubi_num);
++	return span_sync(c);
+ }
+ 
+ /**
+@@ -1942,6 +2052,7 @@
+ 	}
+ 
+ 	ubifs_umount(c);
++	span_close(c);
+ 	ubi_close_volume(c->ubi);
+ 	mutex_unlock(&c->umount_mutex);
+ }
+@@ -2143,6 +2254,10 @@
+ 		goto out;
+ 	}
+ 
++	err = span_open(c);
++	if (err)
++		goto out_close;
++
+ 	/* Copy in parsed mount options */
+ 	c->mount_opts		= ctx->mount_opts;
+ 	c->auth_key_name	= ctx->auth_key_name;
+@@ -2218,6 +2333,7 @@
+ 	mutex_unlock(&c->umount_mutex);
+ out_close:
+ 	ubifs_release_options(c);
++	span_close(c);
+ 	ubi_close_volume(c->ubi);
+ out:
+ 	return err;
