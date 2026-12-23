@@ -1,0 +1,18 @@
+#!/bin/sh /etc/rc.common
+START=14
+USE_PROCD=1
+boot() {
+    [ -f /etc/rn02-mode/state ] || return 0
+    /usr/libexec/rn02-mode boot || {
+        logger -t rn02-mode 'Mode restore failed. Check the saved configuration.'
+        return 1
+    }
+    start
+}
+start_service() {
+    [ "$(cat /etc/rn02-mode/state 2>/dev/null)" = ap ] || return 0
+    procd_open_instance
+    procd_set_param command /usr/libexec/rn02-mode watch
+    procd_set_param respawn 3600 5 5
+    procd_close_instance
+}

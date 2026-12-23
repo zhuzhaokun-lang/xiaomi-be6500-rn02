@@ -1,0 +1,8 @@
+{
+  "admin/network/rn02-mode": {
+    "title": "路由/AP",
+    "order": 12,
+    "action": { "type": "view", "path": "network/rn02-mode" },
+    "depends": { "acl": [ "luci-app-rn02-mode" ] }
+  }
+}

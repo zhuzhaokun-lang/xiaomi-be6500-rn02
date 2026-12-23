@@ -1,0 +1,220 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# RN02, R1 pool layout. Only boot applies prepared files, before S19dnsmasq.
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+D=/etc/rn02-mode
+C=/etc/config
+T=/tmp
+die() { echo "$1"; exit 1; }
+state() {
+    if [ -f "$D/state" ]; then cat "$D/state"; else echo router; fi
+}
+save_state() {
+    printf '%s\n' "$1" >"$D/state.new"
+    mv -f "$D/state.new" "$D/state"
+    sync
+}
+lock() {
+    exec 9>"$T/rn02-mode.lock"
+    flock -n 9 || die busy
+}
+verify() { (cd "$1" && sha256sum -c SHA256SUMS >/dev/null 2>&1); }
+seal() { (cd "$1" && sha256sum network dhcp firewall >SHA256SUMS); }
+router_ip() {
+    case "$(state)" in
+        router) uci -q get network.lan.ipaddr ;;
+        *) uci -c "$D/router" -q get network.lan.ipaddr ;;
+    esac | cut -d/ -f1 | cut -d' ' -f1
+}
+current_ip() {
+    ifstatus "$1" 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null || :
+}
+status() {
+    echo "mode=$(state)"
+    echo "address=$(current_ip lan)"
+    echo "rescue=$(current_ip rn02_rescue)"
+    echo "router=$(router_ip)"
+    echo "mac=$(cat /sys/class/net/br-lan/address 2>/dev/null || :)"
+    echo "proto=$(uci -q get network.lan.proto || :)"
+    echo "dhcp=$(uci -q get dhcp.lan.ignore || echo 0)"
+    echo "ports=$(uci -q get network.@device[0].ports || :)"
+}
+preflight() {
+    [ "$(cat /tmp/sysinfo/board_name)" = xiaomi,be6500 ] || die board
+    /usr/libexec/rn02-pool-check || die pool
+    [ -x /etc/rc.d/S14rn02-mode ] || die startup
+    for name in network dhcp firewall wireless; do
+        [ -z "$(uci -q changes "$name")" ] || die pending
+    done
+    for name in network dhcp firewall; do
+        [ -f "$C/$name" ] && [ ! -L "$C/$name" ] || die layout
+        [ ! -e "/var/run/uci/$name" ] || die pending
+        uci -q show "$name" >/dev/null || die layout
+    done
+    df -k /overlay | awk 'END {exit !($4 > 512)}' || die space
+}
+eligible() {
+    [ "$(uci -q get network.lan.proto)" = static ] &&
+    [ "$(uci -q get network.lan.device)" = br-lan ] &&
+    [ "$(uci -q get network.@device[0].type)" = bridge ] &&
+    [ "$(uci -q get network.@device[0].name)" = br-lan ] &&
+    [ "$(uci -q get network.@device[0].ports)" = 'lan1 lan2 lan3' ] &&
+    [ "$(uci -q get network.wan.device)" = wan ] &&
+    [ "$(uci -q get network.wan6.device)" = wan ] &&
+    [ "$(uci -q get firewall.@zone[0].name)" = lan ] &&
+    [ "$(uci -q get firewall.@zone[0].network)" = lan ] &&
+    [ "$(uci -q get firewall.@zone[0].input)" = ACCEPT ] &&
+    [ "$(uci -q get dhcp.lan.interface)" = lan ] &&
+    [ "$(uci -q get dhcp.wan.ignore)" = 1 ] || die layout
+    [ "$(uci -q get network.@device[0].vlan_filtering || echo 0)" = 0 ] || die layout
+    if uci -q show network | grep -q '=bridge-vlan$'; then die layout; fi
+    if uci -q get network.rn02_rescue >/dev/null; then die layout; fi
+    if uci -q show dhcp | grep '=dhcp$' | grep -qvE '^dhcp\.(lan|wan)=dhcp$'; then die layout; fi
+    for n in lan1 lan2 lan3 wan; do
+        [ -e "/sys/class/net/$n" ] || die layout
+    done
+}
+u() { uci -c "$work/ap" -C "$work/private" -t "$work/delta" -q "$@"; }
+make_pair() {
+    mkdir "$work/router" "$work/ap" "$work/private" "$work/delta"
+    for i in network dhcp firewall; do
+        cp "$C/$i" "$work/router/$i"
+        cp "$C/$i" "$work/ap/$i"
+    done
+    seal "$work/router"
+    u delete network.wan6
+    u delete network.wan
+    u add_list 'network.@device[0].ports=wan'
+    u delete network.lan
+    u set network.lan=interface
+    u set network.lan.device=br-lan
+    u set network.lan.proto=dhcp
+    u set network.lan.hostname=rn02-ap
+    u set network.lan.delegate=0
+    u set network.lan.ipv6=0
+    u set network.rn02_rescue=interface
+    u set network.rn02_rescue.proto=static
+    u set network.rn02_rescue.device=br-lan
+    u set network.rn02_rescue.auto=0
+    u set network.rn02_rescue.ipaddr=192.168.31.1
+    u set network.rn02_rescue.netmask=255.255.255.0
+    u set network.rn02_rescue.delegate=0
+    u set network.rn02_rescue.ipv6=0
+    u set network.rn02_rescue.defaultroute=0
+    u set dhcp.rn02_rescue=dhcp
+    u set dhcp.rn02_rescue.interface=rn02_rescue
+    u set dhcp.rn02_rescue.ignore=1
+    u set dhcp.rn02_rescue.ra=disabled
+    u set dhcp.rn02_rescue.ndp=disabled
+    u set dhcp.rn02_rescue.dhcpv4=disabled
+    u set dhcp.rn02_rescue.dhcpv6=disabled
+    u add_list 'firewall.@zone[0].network=rn02_rescue'
+    u set dhcp.lan.ignore=1
+    u set dhcp.lan.dhcpv4=disabled
+    u set dhcp.lan.dhcpv6=disabled
+    u set dhcp.lan.ra=disabled
+    u set dhcp.lan.ndp=disabled
+    u set 'dhcp.@dnsmasq[0].dns_redirect=0'
+    u set 'dhcp.@dnsmasq[0].authoritative=0'
+    u commit network
+    u commit dhcp
+    u commit firewall
+    mv "$work/delta" "$work/used-delta"
+    mkdir "$work/delta"
+    [ "$(u get network.lan.proto)" = dhcp ] &&
+    [ "$(u get network.@device[0].ports)" = 'lan1 lan2 lan3 wan' ] &&
+    [ "$(u get dhcp.lan.ignore)" = 1 ] &&
+    [ "$(u get network.rn02_rescue.auto)" = 0 ] &&
+    [ "$(u get firewall.@zone[0].network)" = 'lan rn02_rescue' ] &&
+    [ "$(u get dhcp.lan.ra)" = disabled ] &&
+    [ "$(u get dhcp.lan.dhcpv4)" = disabled ] &&
+    [ "$(u get dhcp.lan.dhcpv6)" = disabled ] || die verify
+    if u get network.wan >/dev/null || u get network.wan6 >/dev/null ||
+       u get network.lan.ipaddr >/dev/null; then die verify; fi
+    seal "$work/ap"
+}
+prepare() {
+    work="$(mktemp -d "$T/rn02-stage.XXXXXX")"
+    trap 'case "$work" in "$T"/rn02-stage.??????) rm -rf "$work";; esac' EXIT
+    make_pair
+    verify "$work/ap" && verify "$work/router" || die verify
+    for name in network dhcp firewall; do cmp -s "$C/$name" "$work/router/$name" || die pending; done
+}
+queue() {
+    lock
+    preflight
+    case "$1:$(state)" in
+        ap:router)
+            eligible
+            prepare
+            mkdir -p "$D/router" "$D/ap"
+            chmod 700 "$D" "$D/ap" "$D/router"
+            for name in router ap; do
+                cp "$work/$name/"* "$D/$name/"
+                verify "$D/$name" || die verify
+            done
+            sync
+            save_state to-ap ;;
+        router:ap)
+            verify "$D/router" || die backup
+            save_state to-router ;;
+        *) die stale ;;
+    esac
+    echo queued
+    setsid /bin/sh -c 'sleep 4; /sbin/reboot' 9>&- </dev/null >/dev/null 2>&1 &
+}
+apply_saved() {
+    verify "$D/$1" || die backup
+    for i in network dhcp firewall; do
+        cp "$D/$1/$i" "$D/$i.new"
+        cmp -s "$D/$1/$i" "$D/$i.new" || die verify
+    done
+    if [ "$1" = ap ]; then order='dhcp firewall network'; else order='network firewall dhcp'; fi
+    for i in $order; do mv -f "$D/$i.new" "$C/$i"; done
+    sync
+}
+boot() {
+    [ -f "$D/state" ] || exit 0
+    lock
+    case "$(state)" in
+        to-ap)
+            verify "$D/router" || die backup
+            apply_saved ap
+            save_state ap ;;
+        to-router) apply_saved router; save_state router ;;
+    esac
+}
+# The rescue interface has auto=0. It shares the bridge but never runs a server.
+tick() {
+    case "$1" in
+        ''|0.0.0.0|169.254.*)
+            if [ "$miss" -lt 12 ]; then miss=$((miss+1)); fi
+            if [ "$miss" = 12 ] && [ -z "$2" ]; then
+                if ip neigh show dev br-lan 2>/dev/null | grep -q '^192\.168\.31\.1 .*lladdr'; then return 0; fi
+                ubus call network.interface.rn02_rescue up >/dev/null 2>&1 || :
+            fi ;;
+        *.*.*.*)
+            miss=0
+            if [ -n "$2" ]; then
+                ubus call network.interface.rn02_rescue down >/dev/null 2>&1 || :
+            fi ;;
+    esac
+}
+watch() {
+    miss=0
+    while [ "$(state)" = ap ]; do
+        sleep 5
+        [ "$(uci -q get network.lan.proto || :)" = dhcp ] || continue
+        tick "$(current_ip lan)" "$(current_ip rn02_rescue)"
+    done
+}
+case "$1" in
+    status) status ;;
+    check) lock; preflight; eligible; prepare; echo verified ;;
+    ap|router) queue "$1" ;;
+    boot) boot ;;
+    watch) watch ;;
+    *) exit 2 ;;
+esac

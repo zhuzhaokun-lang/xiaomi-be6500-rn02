@@ -1,0 +1,16 @@
+{
+  "luci-app-rn02-mode": {
+    "description": "RN02 路由/AP",
+    "read": {
+      "ubus": { "file": [ "exec" ] },
+      "file": { "/usr/libexec/rn02-mode status": ["exec"] }
+    },
+    "write": {
+      "ubus": { "file": [ "exec" ] },
+      "file": {
+        "/usr/libexec/rn02-mode ap": ["exec"],
+        "/usr/libexec/rn02-mode router": ["exec"]
+      }
+    }
+  }
+}
